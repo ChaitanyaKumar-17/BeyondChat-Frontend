@@ -4,6 +4,7 @@ import "../styles/auth.css";
 import "../styles/TwoFactor.css";
 import loginBg from "../assets/Logo.png";
 import { handleOTPChange, handleOTPKeyDown, handleOTPPaste } from "../utils/otpHelpers";
+import { postAuth, extractAuthToken } from "../utils/authApi";
 
 /* ── Shield Icon ────────────────────────────────────────── */
 function ShieldIcon() {
@@ -113,7 +114,7 @@ export default function TwoFactorAuth() {
     otpRefs.current[0]?.focus();
   }, []);
 
-  const handleVerify = () => {
+  const handleVerify = async () => {
     const code = otp.join("");
     if (code.length !== 6) {
       setError("Please enter all 6 digits.");
@@ -124,13 +125,31 @@ export default function TwoFactorAuth() {
     setIsVerifying(true);
     setInvalid(false);
 
-    // No backend yet — accept any complete 6-digit code
-    setTimeout(() => {
+    try {
+      const { ok, data, rawText, errorMessage } = await postAuth("/api/login/2fa", {
+        mfaToken: location.state?.mfaToken,
+        code,
+      });
+
       setIsVerifying(false);
+
+      if (!ok) {
+        setInvalid(true);
+        setError(errorMessage || "Invalid code. Please try again.");
+        setTimeout(() => setOtp(["", "", "", "", "", ""]), 600);
+        return;
+      }
+
+      const token = extractAuthToken(data, rawText);
+      if (token) localStorage.setItem("token", token);
+
       setVerified(true);
-      // Show success screen briefly then enter the app
       setTimeout(() => navigate("/app"), 2000);
-    }, 900);
+    } catch {
+      setIsVerifying(false);
+      setInvalid(true);
+      setError("Unable to verify code. Please try again.");
+    }
   };
 
   const handleKeyDown = (index, e) => {

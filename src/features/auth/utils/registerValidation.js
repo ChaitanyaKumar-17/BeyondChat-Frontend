@@ -42,12 +42,16 @@ export const validateDetails = (firstName, lastName, phone, dob, countryCode, se
   // Validate first name
   if (!firstName.trim()) {
     newErrors.firstName = "First name is required";
+  } else if (firstName.trim().length > 20) {
+    newErrors.firstName = "First name must be at most 20 characters";
   } else if (!NAME_REGEX.test(firstName)) {
     newErrors.firstName = "First name contains invalid characters";
   }
 
   // Validate last name if provided
-  if (lastName.trim() && !NAME_REGEX.test(lastName)) {
+  if (lastName.trim() && lastName.trim().length > 20) {
+    newErrors.lastName = "Last name must be at most 20 characters";
+  } else if (lastName.trim() && !NAME_REGEX.test(lastName)) {
     newErrors.lastName = "Last name contains invalid characters";
   }
 
@@ -89,8 +93,8 @@ export const validateCredentials = (username, password, setErrors) => {
 
   if (!username.trim()) {
     newErrors.username = "Username is required";
-  } else if (username.length < 8) {
-    newErrors.username = "Username must be at least 8 characters";
+  } else if (username.trim().length < 8 || username.trim().length > 32) {
+    newErrors.username = "Username must be between 8 and 32 characters";
   }
 
   if (!password) {
@@ -100,10 +104,12 @@ export const validateCredentials = (username, password, setErrors) => {
   } else {
     const hasLowercase = /[a-z]/.test(password);
     const hasUppercase = /[A-Z]/.test(password);
-    const hasSpecial = /[!@#$%^&*(),.?":{}|<>]/.test(password);
+    const hasNumber = /\d/.test(password);
+    const hasSpecial = /[@$!%*?&#]/.test(password);
 
-    if (!hasLowercase || !hasUppercase || !hasSpecial) {
-      newErrors.password = "Password must contain uppercase, lowercase, and special characters";
+    if (!hasLowercase || !hasUppercase || !hasNumber || !hasSpecial) {
+      newErrors.password =
+        "Password must include uppercase, lowercase, number, and special (@$!%*?&#)";
     }
   }
 

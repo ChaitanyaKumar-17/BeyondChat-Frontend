@@ -1,45 +1,48 @@
 import { useState, useRef, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
+import QRCode from "qrcode";
 import "../styles/auth.css";
 import "../styles/TwoFactor.css";
 import loginBg from "../assets/Logo.png";
 import { handleOTPChange, handleOTPKeyDown, handleOTPPaste } from "../utils/otpHelpers";
+import { postAuth, extractAuthToken } from "../utils/authApi";
 
-/* ── QR Code Placeholder ────────────────────────────────── */
-function QRPlaceholder() {
+/* ── Scannable QR Code generated from backend otpauthUri ── */
+function QRCodeDisplay({ otpauthUri }) {
+  const [qrDataUrl, setQrDataUrl] = useState("");
+
+  useEffect(() => {
+    if (!otpauthUri) return;
+    let cancelled = false;
+    QRCode.toDataURL(otpauthUri, {
+      width: 220,
+      margin: 1,
+      color: { dark: "#09090b", light: "#ffffff" },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [otpauthUri]);
+
   return (
     <div className="tfs-qr-wrap">
       <div className="tfs-qr-box">
-        <svg viewBox="0 0 100 100" className="tfs-qr-svg" xmlns="http://www.w3.org/2000/svg">
-          {/* Top-left position square */}
-          <rect x="10" y="10" width="22" height="22" rx="2" fill="none" stroke="#818cf8" strokeWidth="3"/>
-          <rect x="15" y="15" width="12" height="12" rx="1" fill="#818cf8"/>
-          {/* Top-right position square */}
-          <rect x="68" y="10" width="22" height="22" rx="2" fill="none" stroke="#818cf8" strokeWidth="3"/>
-          <rect x="73" y="15" width="12" height="12" rx="1" fill="#818cf8"/>
-          {/* Bottom-left position square */}
-          <rect x="10" y="68" width="22" height="22" rx="2" fill="none" stroke="#818cf8" strokeWidth="3"/>
-          <rect x="15" y="73" width="12" height="12" rx="1" fill="#818cf8"/>
-          {/* Data dots */}
-          {[
-            [40,10],[46,10],[52,10],[58,10],
-            [40,16],[52,16],[58,16],
-            [40,22],[46,22],[58,22],
-            [40,28],[52,28],
-            [40,34],[46,34],[52,34],[58,34],
-            [10,40],[16,40],[22,40],[28,40],[34,40],[40,40],[46,40],[58,40],[64,40],[70,40],[76,40],[82,40],[88,40],
-            [10,46],[28,46],[40,46],[52,46],[64,46],[76,46],[88,46],
-            [10,52],[16,52],[22,52],[34,52],[46,52],[52,52],[58,52],[70,52],[82,52],[88,52],
-            [10,58],[28,58],[40,58],[52,58],[70,58],[76,58],
-            [10,64],[16,64],[22,64],[34,64],[40,64],[46,64],[58,64],[64,64],[76,64],[88,64],
-            [34,68],[40,68],[52,68],[58,68],[70,68],[82,68],
-            [34,74],[46,74],[52,74],[64,74],[70,74],[76,74],[88,74],
-            [34,80],[40,80],[46,80],[64,80],[76,80],[82,80],
-            [34,86],[52,86],[58,86],[64,86],[70,86],[88,86],
-          ].map(([x, y], i) => (
-            <rect key={i} x={x} y={y} width="4" height="4" rx="0.5" fill="#6366f1" opacity="0.7"/>
-          ))}
-        </svg>
+        {qrDataUrl ? (
+          <img
+            src={qrDataUrl}
+            alt="Authenticator QR Code"
+            className="tfs-qr-svg"
+            style={{ borderRadius: 6 }}
+          />
+        ) : (
+          <span className="tfs-qr-hint">Generating QR…</span>
+        )}
       </div>
       <p className="tfs-qr-hint">Scan with your authenticator app</p>
       <p className="tfs-qr-apps">Google Authenticator · Authy · 1Password</p>
@@ -48,23 +51,26 @@ function QRPlaceholder() {
 }
 
 /* ── Secret Key Display ─────────────────────────────────── */
-const FAKE_SECRET = "JBSW Y3DP EHPK 3PXP NBSW Y3TP";
-
-function SecretKey() {
+function SecretKey({ manualKey }) {
   const [copied, setCopied] = useState(false);
+  const rawKey = (manualKey || "").replace(/\s/g, "");
+  const formattedKey = rawKey.match(/.{1,4}/g)?.join(" ") || manualKey || "";
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(FAKE_SECRET.replace(/\s/g, "")).catch(() => {});
+    if (!rawKey) return;
+    navigator.clipboard.writeText(rawKey).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
+
+  if (!rawKey) return null;
 
   return (
     <div className="tfs-secret-wrap">
       <span className="tfs-secret-label">Or enter manually</span>
       <div className="tfs-secret-row">
-        <code className="tfs-secret-key">{FAKE_SECRET}</code>
-        <button className="tfs-copy-btn" onClick={handleCopy} title="Copy key">
+        <code className="tfs-secret-key">{formattedKey}</code>
+        <button type="button" className="tfs-copy-btn" onClick={handleCopy} title="Copy key">
           {copied ? (
             <svg viewBox="0 0 24 24" fill="none" stroke="#34d399" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="20 6 9 17 4 12"/>
@@ -84,6 +90,8 @@ function SecretKey() {
 /* ── Main Component ─────────────────────────────────────── */
 export default function TwoFactorSetup() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { registrationId, otpauthUri, manualKey } = location.state || {};
 
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
   const [error, setError] = useState("");
@@ -98,7 +106,11 @@ export default function TwoFactorSetup() {
     setTimeout(() => otpRefs.current[0]?.focus(), 100);
   }, []);
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
+    if (!registrationId) {
+      setError("Registration session expired. Please start over.");
+      return;
+    }
     const code = otp.join("");
     if (code.length !== 6) {
       setError("Please enter all 6 digits.");
@@ -108,13 +120,32 @@ export default function TwoFactorSetup() {
     setInvalid(false);
     setIsConfirming(true);
 
-    // No backend yet — accept any complete 6-digit code and proceed to the app
-    setTimeout(() => {
+    try {
+      const { ok, data, rawText, errorMessage } = await postAuth("/api/registration/final", {
+        registrationId,
+        code,
+      });
+
       setIsConfirming(false);
+
+      if (!ok) {
+        setInvalid(true);
+        setError(errorMessage || "Invalid authenticator code.");
+        setTimeout(() => setOtp(["", "", "", "", "", ""]), 600);
+        return;
+      }
+
+      const token = extractAuthToken(data, rawText);
+      if (token) localStorage.setItem("token", token);
+
       setSuccess(true);
       // Show success screen briefly, then redirect to the chat app
       setTimeout(() => navigate("/app"), 2000);
-    }, 900);
+    } catch {
+      setIsConfirming(false);
+      setInvalid(true);
+      setError("Unable to complete registration. Please try again.");
+    }
   };
 
   const handleKeyDown = (index, e) => {
@@ -202,11 +233,24 @@ export default function TwoFactorSetup() {
           <h1 className="logo tfa-title">Secure Your Account</h1>
           <p className="tagline tfa-tagline">Scan the QR code with your authenticator app</p>
 
-          {/* QR code */}
-          <QRPlaceholder/>
-
-          {/* Secret key */}
-          <SecretKey/>
+          {/* QR code & Secret key from Step 4 */}
+          {otpauthUri ? (
+            <>
+              <QRCodeDisplay otpauthUri={otpauthUri} />
+              <SecretKey manualKey={manualKey} />
+            </>
+          ) : (
+            <div className="error-message tfa-error" style={{ marginTop: 12 }}>
+              Registration session missing or expired.{" "}
+              <button
+                type="button"
+                className="tfa-resend-btn"
+                onClick={() => navigate("/register")}
+              >
+                Start over
+              </button>
+            </div>
+          )}
 
           {/* OTP confirm entry */}
           <p className="tfa-instruction" style={{ marginTop: 12, marginBottom: 12 }}>

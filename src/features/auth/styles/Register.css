@@ -547,6 +547,60 @@
   font-size: 11px;
 }
 
+/* ── Step 2 Resend OTP ────────────────────────────────── */
+.reg-resend-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+
+.reg-resend-label {
+  color: #71717a;
+}
+
+.reg-resend-countdown {
+  color: #52525b;
+  font-size: 12px;
+}
+
+.reg-resend-countdown strong {
+  color: #818cf8;
+}
+
+.reg-resend-btn {
+  background: transparent;
+  border: none;
+  color: #818cf8;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  font-family: inherit;
+  transition: color 0.15s ease;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.reg-resend-btn:hover:not(:disabled) {
+  color: #a5b4fc;
+}
+
+.reg-resend-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.reg-resend-status {
+  color: #34d399;
+  font-size: 12px;
+  text-align: center;
+  margin-bottom: 10px;
+}
+
 /* ── Responsive ────────────────────────────────────────── */
 @media (max-width: 450px) {
   .otp-box {

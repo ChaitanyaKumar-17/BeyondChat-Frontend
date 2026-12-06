@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import "../styles/Login.css";
 import "../styles/auth.css";
 import loginBg from "../assets/Logo.png";
+import { postAuth } from "../utils/authApi";
 
 export default function Login() {
   const navigate = useNavigate();
@@ -11,6 +12,7 @@ export default function Login() {
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [loginError, setLoginError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleKeyEvent = (e) => {
     if (e.getModifierState) {
@@ -24,14 +26,37 @@ export default function Login() {
     }
   };
 
-  const handleLogin = () => {
+  const handleLogin = async () => {
     if (!username.trim() || !password.trim()) {
       setLoginError("Please enter your username and password.");
       return;
     }
     setLoginError("");
-    // Stub: navigate to 2FA — replace with real API call once backend is ready
-    navigate("/2fa", { state: { username, method: "authenticator" } });
+    setIsSubmitting(true);
+
+    try {
+      const { ok, data, errorMessage } = await postAuth("/api/login/credentials", {
+        username: username.trim(),
+        password,
+      });
+
+      if (!ok) {
+        setLoginError(errorMessage || "Invalid username or password.");
+        return;
+      }
+
+      navigate("/2fa", {
+        state: {
+          username: username.trim(),
+          method: "authenticator",
+          mfaToken: data.mfaToken,
+        },
+      });
+    } catch {
+      setLoginError("Unable to connect to server.");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleKeyPress = (e) => {
@@ -131,7 +156,9 @@ export default function Login() {
             <Link to="/forgot-password" className="forgot-link">Forgot password?</Link>
           </div>
 
-          <button className="connect-btn" onClick={handleLogin}>CONNECT</button>
+          <button className="connect-btn" onClick={handleLogin} disabled={isSubmitting}>
+            {isSubmitting ? "CONNECTING…" : "CONNECT"}
+          </button>
 
           <span className="footer-text">Encrypted • Real-time • Limitless</span>
         </div>

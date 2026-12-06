@@ -12,6 +12,13 @@ import {
 } from "../utils/registerValidation";
 import { handleOTPChange, handleOTPKeyDown, handleOTPPaste } from "../utils/otpHelpers";
 import { countryPhoneData, getMaxLengthForCountry } from "../utils/countryPhoneData";
+import { postAuth } from "../utils/authApi";
+
+function toDdMmYyyy(isoDate) {
+  if (!isoDate || !isoDate.includes("-")) return isoDate;
+  const [year, month, day] = isoDate.split("-");
+  return `${day}-${month}-${year}`;
+}
 
 /* ── Custom Select Dropdown ─────────────────────────────── */
 function CustomSelect({ options, value, onChange, className = "" }) {
@@ -257,34 +264,151 @@ export default function Register() {
   const [password, setPassword] = useState("");
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [errors, setErrors] = useState({});
+  const [registrationId, setRegistrationId] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendStatus, setResendStatus] = useState("");
 
   const otpRefs = useRef([]);
 
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((prev) => prev - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
   // Step handlers
-  const handleEmailSubmit = () => {
-    if (validateEmail(email, setErrors)) {
-      setErrors({});
+  const handleEmailSubmit = async () => {
+    if (!validateEmail(email, setErrors)) return;
+    setErrors({});
+    setIsSubmitting(true);
+
+    try {
+      const { ok, data, rawText, errorMessage } = await postAuth("/api/registration/step1", {
+        email: email.trim(),
+      });
+      if (!ok) {
+        setErrors({ email: errorMessage || "Could not send verification code." });
+        return;
+      }
+
+      const nextRegistrationId =
+        data.registrationId ||
+        data.id ||
+        (rawText && !rawText.trim().startsWith("{") ? rawText.trim() : "");
+      if (nextRegistrationId) setRegistrationId(nextRegistrationId);
+
+      setResendCooldown(30);
+      setResendStatus("");
       setStep(2);
+    } catch {
+      setErrors({ email: "Unable to connect to the server." });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleOTPSubmit = () => {
-    if (validateOTP(otp, setErrors)) {
-      setErrors({});
+  const handleOTPSubmit = async () => {
+    if (!validateOTP(otp, setErrors)) return;
+    setErrors({});
+    setResendStatus("");
+    setIsSubmitting(true);
+
+    try {
+      const { ok, errorMessage } = await postAuth("/api/registration/step2/verify", {
+        registrationId,
+        otp: otp.join(""),
+      });
+      if (!ok) {
+        setErrors({ otp: errorMessage || "Invalid or expired OTP." });
+        return;
+      }
       setStep(3);
+    } catch {
+      setErrors({ otp: "Unable to connect to the server." });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleDetailsSubmit = () => {
-    if (validateDetails(firstName, lastName, phone, dob, countryCode, setErrors)) {
+  const handleResendOTP = async () => {
+    if (resendCooldown > 0 || isSubmitting) return;
+    setErrors({});
+    setResendStatus("");
+    setIsSubmitting(true);
+
+    try {
+      const { ok, errorMessage } = await postAuth("/api/registration/step2/resend", {
+        registrationId,
+      });
+      if (!ok) {
+        setErrors({ otp: errorMessage || "Failed to resend OTP." });
+        return;
+      }
+      setOtp(["", "", "", "", "", ""]);
+      setResendCooldown(30);
+      setResendStatus("A new verification code has been sent.");
+      otpRefs.current[0]?.focus();
+    } catch {
+      setErrors({ otp: "Unable to connect to the server." });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDetailsSubmit = async () => {
+    if (!validateDetails(firstName, lastName, phone, dob, countryCode, setErrors)) return;
+    setErrors({});
+    setIsSubmitting(true);
+
+    try {
+      const { ok, errorMessage } = await postAuth("/api/registration/step3", {
+        registrationId,
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        countryCode,
+        contactNumber: phone,
+        dateOfBirth: toDdMmYyyy(dob),
+      });
+      if (!ok) {
+        setErrors({ phone: errorMessage || "Could not save personal details." });
+        return;
+      }
       setStep(4);
+    } catch {
+      setErrors({ phone: "Unable to connect to the server." });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleCredentialsSubmit = () => {
-    if (validateCredentials(username, password, setErrors)) {
-      // Navigate to 2FA setup — on success it redirects to /app
-      navigate("/2fa-setup", { state: { email, phone, countryCode } });
+  const handleCredentialsSubmit = async () => {
+    if (!validateCredentials(username, password, setErrors)) return;
+    setErrors({});
+    setIsSubmitting(true);
+
+    try {
+      const { ok, data, errorMessage } = await postAuth("/api/registration/step4", {
+        registrationId,
+        username: username.trim(),
+        password,
+      });
+      if (!ok) {
+        setErrors({ username: errorMessage || "Could not create account credentials." });
+        return;
+      }
+
+      navigate("/2fa-setup", {
+        state: {
+          registrationId,
+          otpauthUri: data.otpauthUri,
+          manualKey: data.manualKey,
+        },
+      });
+    } catch {
+      setErrors({ username: "Unable to connect to the server." });
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -335,8 +459,8 @@ export default function Register() {
 
               <div className="button-spacer"></div>
 
-              <button className="connect-btn" onClick={handleEmailSubmit}>
-                CONTINUE
+              <button className="connect-btn" onClick={handleEmailSubmit} disabled={isSubmitting}>
+                {isSubmitting ? "SENDING…" : "CONTINUE"}
               </button>
             </>
           )}
@@ -372,11 +496,30 @@ export default function Register() {
                 ))}
               </div>
               {errors.otp && <div className="error-message">{errors.otp}</div>}
+              {resendStatus && <div className="reg-resend-status">{resendStatus}</div>}
 
-              <button className="connect-btn" onClick={handleOTPSubmit}>
-                VERIFY OTP
+              <div className="reg-resend-row">
+                <span className="reg-resend-label">Didn&apos;t receive the code?</span>
+                {resendCooldown > 0 ? (
+                  <span className="reg-resend-countdown">
+                    Resend in <strong>{resendCooldown}s</strong>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="reg-resend-btn"
+                    onClick={handleResendOTP}
+                    disabled={isSubmitting}
+                  >
+                    Resend OTP
+                  </button>
+                )}
+              </div>
+
+              <button className="connect-btn" onClick={handleOTPSubmit} disabled={isSubmitting}>
+                {isSubmitting ? "VERIFYING…" : "VERIFY OTP"}
               </button>
-              <button className="back-btn" onClick={handleBack}>
+              <button className="back-btn" onClick={handleBack} disabled={isSubmitting}>
                 Back
               </button>
             </>
@@ -447,10 +590,10 @@ export default function Register() {
               />
               {errors.dob && <div className="error-message">{errors.dob}</div>}
 
-              <button className="connect-btn" onClick={handleDetailsSubmit}>
-                CONTINUE
+              <button className="connect-btn" onClick={handleDetailsSubmit} disabled={isSubmitting}>
+                {isSubmitting ? "SAVING…" : "CONTINUE"}
               </button>
-              <button className="back-btn" onClick={handleBack}>
+              <button className="back-btn" onClick={handleBack} disabled={isSubmitting}>
                 Back
               </button>
             </>
@@ -522,13 +665,14 @@ export default function Register() {
                 <small>Password must contain:</small>
                 <small>• At least 12 characters</small>
                 <small>• Uppercase and lowercase letters</small>
-                <small>• Special characters (!@#$%...)</small>
+                <small>• At least one number (0-9)</small>
+                <small>• Special character (@$!%*?&amp;#)</small>
               </div>
 
-              <button className="connect-btn" onClick={handleCredentialsSubmit}>
-                CREATE ACCOUNT
+              <button className="connect-btn" onClick={handleCredentialsSubmit} disabled={isSubmitting}>
+                {isSubmitting ? "CREATING…" : "CREATE ACCOUNT"}
               </button>
-              <button className="back-btn" onClick={handleBack}>
+              <button className="back-btn" onClick={handleBack} disabled={isSubmitting}>
                 Back
               </button>
             </>
